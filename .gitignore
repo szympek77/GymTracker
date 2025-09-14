@@ -1,0 +1,24 @@
+﻿# Visual Studio / .NET
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# IDE / edytory
+.vscode/
+.idea/
+
+# logi / cache
+*.log
+
+# Node (gdyby kiedyś doszły paczki)
+node_modules/
+
+# lokalne bazy / pliki danych
+*.db
+*.sqlite*
+GymTracker/GymTracker.db
+
+# publikacje
+publish/

@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "GymTracker": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:33534;http://localhost:33535"
+    }
+  }
+}

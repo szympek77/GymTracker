@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gym Progress Tracker — FINALFIX</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <div class="max-w-6xl mx-auto p-6">
+    <div class="flex items-center justify-between mb-4">
+      <h1 class="text-2xl font-bold">🏋️ Gym Progress Tracker</h1>
+      <div class="flex items-center gap-3"><span id="userEmail" class="text-sm text-gray-600 hidden"></span><button id="btnLogout" class="hidden px-3 py-2 rounded border">Wyloguj</button></div>
+    </div>
+
+    <!-- Auth -->
+    <div id="authCard" class="bg-white rounded-2xl shadow p-4 mb-4">
+      <div class="text-sm opacity-80 mb-2"><b>Status:</b> <span id="authStatus">Niezalogowany</span></div>
+      <div class="grid md:grid-cols-3 gap-4">
+        <div class="md:col-span-2">
+          <label class="block text-sm mb-1">Email</label>
+          <input id="email" type="email" class="border rounded px-3 py-2 w-full" placeholder="ty@przyklad.pl">
+          <label class="block text-sm mt-3 mb-1">Hasło</label>
+          <input id="password" type="password" class="border rounded px-3 py-2 w-full" placeholder="••••••••">
+          <div class="mt-3 flex gap-2">
+            <button id="btnRegister" class="px-4 py-2 rounded bg-blue-600 text-white">Zarejestruj</button>
+            <button id="btnLogin" class="px-4 py-2 rounded border">Zaloguj</button>
+          </div>
+          <div id="authMsg" class="mt-2 text-sm"></div>
+        </div>
+        <div class="text-sm opacity-80">
+          Zaloguj się, aby wprowadzać treningi, przeglądać historię i używać import/eksport.
+        </div>
+      </div>
+    </div>
+
+    <!-- App content -->
+    <div id="appContent" class="space-y-4 hidden">
+      <div class="bg-white rounded-2xl shadow p-4">
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <label class="text-sm opacity-80">Data:</label>
+            <input id="dateInput" type="date" class="border rounded px-2 py-1">
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="text-sm opacity-80">Zakres:</label>
+            <select id="splitInput" class="border rounded px-2 py-1">
+              <option>KLATKA + TRICEPS</option>
+              <option>PLECY + BICEPS</option>
+              <option>BARKI</option>
+              <option>ŁYDKI + BRZUCHA</option>
+              <option>NOGI</option>
+              <option>FULL BODY</option>
+            </select>
+          </div>
+          <button id="addExercise" class="px-3 py-2 rounded-lg bg-blue-600 text-white shadow-sm hover:bg-blue-700 active:scale-95 transition">Dodaj ćwiczenie</button>
+          <button id="copyPrev" class="px-3 py-2 rounded border hover:bg-gray-100 active:scale-95 transition">Kopiuj poprzedni trening tej partii</button>
+          <button id="saveBtn" class="ml-auto px-4 py-2 rounded-lg bg-blue-600 text-white shadow-sm hover:bg-blue-700 active:scale-95 transition">Zapisz trening</button>
+          <button id="openHistory" class="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 active:scale-95 transition">Historia</button>
+          <button id="openCharts" class="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 active:scale-95 transition">Wykresy</button>
+        </div>
+
+        <div id="exercisesList" class="space-y-4 mt-3"></div>
+        <div class="text-right text-sm opacity-80 mt-2">Łączna objętość: <b id="sessionTotal">0</b> kg</div>
+      </div>
+    
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+    const qs = (s)=>document.querySelector(s);
+
+    async function api(path, opts={}){
+      const res = await fetch(path, { credentials: "include", headers: { "Content-Type":"application/json" }, cache: 'no-store', ...opts });
+      if (!res.ok){
+        let msg = res.status + " " + res.statusText;
+        try { const j = await res.json(); msg = j.error || JSON.stringify(j); } catch { try { msg = await res.text(); } catch {} }
+        throw new Error(msg);
+      }
+      const ct = res.headers.get('content-type')||'';
+      return ct.includes('application/json') ? await res.json() : await res.text();
+    }
+
+    // ---- Auth ----
+    const authCard = qs("#authCard"), appContent = qs("#appContent");
+    const email=qs("#email"), password=qs("#password");
+    const btnRegister=qs("#btnRegister"), btnLogin=qs("#btnLogin"), btnLogout=qs("#btnLogout");
+    const authMsg=qs("#authMsg"), authStatus=qs("#authStatus");
+
+    function showMsg(t, ok=false){ authMsg.textContent=t||""; authMsg.className="mt-2 text-sm "+(ok?"text-green-600":"text-red-600"); }
+
+    async function refreshAuthUI(silent=false){
+  const me = await api("/api/auth/me").catch(()=>null);
+  if(me && me.email){
+    authStatus.textContent = "Zalogowany jako " + me.email; const ue=document.getElementById("userEmail"); if(ue){ ue.textContent="Zalogowany użytkownik: "+me.email; ue.classList.remove("hidden"); }
+    authCard.classList.add("hidden"); appContent.classList.remove("hidden"); btnLogout.classList.remove("hidden"); if(!silent) showMsg("");
+    try { await afterLoginInit(); } catch(e) { console.warn("afterLoginInit failed:", e); }
+  } else {
+        authStatus.textContent = "Niezalogowany";
+        authCard.classList.remove("hidden");
+        appContent.classList.add("hidden");
+        btnLogout.classList.add("hidden");
+      }
+    }
+
+    btnRegister.addEventListener("click", async()=>{
+      showMsg("");
+      try{ await api("/api/auth/register",{method:"POST", body: JSON.stringify({email:email.value, password:password.value})});
+           showMsg("Zarejestrowano i zalogowano ✓", true); await refreshAuthUI(true); }
+      catch(e){ showMsg(e.message||e, false); }
+    });
+    btnLogin.addEventListener("click", async()=>{
+      showMsg("");
+      try{ await api("/api/auth/login",{method:"POST", body: JSON.stringify({email:email.value, password:password.value})});
+           showMsg("Zalogowano ✓", true); await refreshAuthUI(true); }
+      catch(e){ showMsg(e.message||e, false); }
+    });
+    btnLogout.addEventListener("click", async()=>{ await api("/api/auth/logout",{method:"POST"}); await refreshAuthUI(); });
+
+    // ---- Editor / History ----
+    const dateInput=qs("#dateInput"), splitInput=qs("#splitInput"), exercisesList=qs("#exercisesList");
+    const addExerciseBtn=qs("#addExercise"), saveBtn=qs("#saveBtn"), copyPrevBtn=qs("#copyPrev");
+    const sessionTotalEl=qs("#sessionTotal");
+    const historySplit=qs("#historySplit"), refreshBtn=qs("#refreshBtn");
+    const exportBtn=qs("#exportBtn"), importBtn=qs("#importBtn"), importFile=qs("#importFile");
+    const historyList=qs("#historyList");
+
+    let sessions=[], currentSession=null, editingId=null; window.chartInstance=null;
+    function todayLocal(){ return new Date().toLocaleDateString('en-CA'); }
+
+    function newBlankSession(){
+      return { id:0, date:todayLocal(), split: splitInput.value || "KLATKA + TRICEPS",
+        exercises:[ { name:"Podnoszenie bokiem", sets:[{reps:12, weight:6}] } ] };
+    }
+    function ensureSessionReady(){
+      if(!currentSession) currentSession=newBlankSession();
+      if(!currentSession.exercises || currentSession.exercises.length===0) currentSession.exercises=[{name:"Nowe ćwiczenie", sets:[{reps:12,weight:6}]}];
+      currentSession.exercises.forEach(e=>{ if(!e.sets || e.sets.length===0) e.sets=[{reps:12,weight:6}]; });
+      dateInput.value=currentSession.date||todayLocal(); splitInput.value=currentSession.split||splitInput.value;
+    }
+    function volSet(s){ return Math.round((Number(s.reps||0)*Number(s.weight||0))*100)/100; }
+    function volEx(e){ return (e.sets||[]).reduce((a,s)=>a+volSet(s),0); }
+    function volSess(sess){ return (sess.exercises||[]).reduce((a,e)=>a+volEx(e),0); }
+function prevExVol(name){ try{ const split=splitInput.value, date=dateInput.value; let bestDate=null,best=null; (sessions||[]).forEach(s=>{ if(s.split===split && s.date<date){ const e=(s.exercises||[]).find(x=>x.name===name); if(e && (!bestDate || s.date>bestDate)){ bestDate=s.date; best=volEx(e);} } }); return best; }catch{return null;} }
+
+    function renderExercises(){
+      ensureSessionReady(); exercisesList.innerHTML="";
+      currentSession.exercises.forEach((ex, i)=>{
+        const wrap=document.createElement('div'); wrap.className="rounded-xl border p-4 bg-white";
+        const name=document.createElement('input'); name.type="text"; name.className="border rounded-lg px-3 py-2 w-full mb-2 bg-gray-100"; name.value=ex.name||"";
+        wrap.appendChild(name);
+        const hdr=document.createElement('div'); hdr.className="grid grid-cols-12 gap-2 text-sm opacity-70 mb-1";
+        hdr.innerHTML=`<div class="col-span-4">Seria</div><div class="col-span-3">Powtórzenia</div><div class="col-span-3">Ciężar (kg)</div><div class="col-span-2 text-right">Objętość</div>`;
+        wrap.appendChild(hdr);
+        ex.sets.forEach((s, si)=>{
+          const row=document.createElement('div'); row.className="grid grid-cols-12 gap-2 items-center";
+          row.innerHTML=`<div class="col-span-4 text-sm">Seria ${si+1}</div>
+            <div class="col-span-3"><input type="number" class="border rounded px-2 py-2 w-full reps"></div>
+            <div class="col-span-3"><input type="number" step="0.5" class="border rounded px-2 py-2 w-full kg"></div>
+            <div class="col-span-2 flex items-center justify-between gap-2">
+              <div class="text-right font-medium volume">${volSet(s)} kg</div>
+              <button class="px-2 py-1 rounded border delSet">Usuń serię</button></div>`;
+          const reps=row.querySelector('.reps'), kg=row.querySelector('.kg'), vol=row.querySelector('.volume');
+          reps.value=s.reps; kg.value=s.weight;
+          reps.addEventListener('input',e=>{ s.reps=Number(e.target.value||0); vol.textContent=`${volSet(s)} kg`; updateTotals(); upd(); });
+          kg.addEventListener('input',e=>{ s.weight=Number(e.target.value||0); vol.textContent=`${volSet(s)} kg`; updateTotals(); upd(); });
+          row.querySelector('.delSet').addEventListener('click',()=>{ ex.sets.splice(si,1); renderExercises(); updateTotals(); });
+          wrap.appendChild(row);
+        });
+        const foot=document.createElement('div'); foot.className="flex justify-between items-center mt-2";
+        const addSet=document.createElement('button'); addSet.className="px-3 py-2 rounded border"; addSet.textContent="Dodaj serię";
+        const right=document.createElement('div'); right.className="flex items-center gap-2";
+        const delEx=document.createElement('button'); delEx.className="px-3 py-2 rounded border"; delEx.textContent="Usuń ćwiczenie";
+        const sum=document.createElement('div'); sum.className="text-sm opacity-80";
+        function upd(){ sum.innerHTML=`Suma w ćwiczeniu: <b>${volEx(ex)}</b> kg`; }
+        upd();
+        addSet.addEventListener('click',()=>{ ex.sets.push({reps:12,weight:6}); renderExercises(); updateTotals(); });
+        delEx.addEventListener('click',()=>{ currentSession.exercises.splice(i,1); renderExercises(); updateTotals(); });
+        right.appendChild(delEx); right.appendChild(sum); foot.appendChild(addSet); foot.appendChild(right); wrap.appendChild(foot);
+        name.addEventListener('input',e=>{ ex.name=e.target.value; });
+        exercisesList.appendChild(wrap);
+      });
+      updateTotals();
+    }
+    function updateTotals(){ sessionTotalEl.textContent=volSess(currentSession); }
+
+    addExerciseBtn?.addEventListener('click',()=>{ currentSession.exercises.push({name:"Nowe ćwiczenie", sets:[{reps:12,weight:6}]}); renderExercises(); });
+    copyPrevBtn?.addEventListener('click', async()=>{
+      await loadSessions(); const split=splitInput.value;
+      const prev=[...sessions].reverse().find(s=>s.split===split);
+      if(prev){ currentSession={ id:0, date:todayLocal(), split, exercises: prev.exercises.map(e=>({name:e.name, sets:e.sets.map(s=>({reps:s.reps,weight:s.weight}))})) };
+        renderExercises(); } else alert("Brak poprzedniego treningu tej partii.");
+    });
+
+    saveBtn?.addEventListener('click', async()=>{
+      ensureSessionReady();
+      const payload={ id: currentSession.id||0, date: dateInput.value||todayLocal(), split: splitInput.value||"KLATKA + TRICEPS",
+        exercises: currentSession.exercises.map(e=>({ name:e.name||"", sets:e.sets.map(s=>({reps:Number(s.reps||0), weight:Number(s.weight||0)})) })) };
+      try{
+        if(editingId){ await api(`/api/sessions/${editingId}`, {method:"PUT", body:JSON.stringify(payload)}); editingId=null; }
+        else{ const res=await api("/api/sessions", {method:"POST", body:JSON.stringify(payload)}); currentSession.id=res.id; }
+        alert("Zapisano ✓"); await loadSessions(); renderHistory();
+      }catch(e){ alert("Błąd zapisu: "+(e.message||e)); }
+    });
+
+    async function loadSessions(){ try{ sessions=await api("/api/sessions/"); }catch{ sessions=[]; } }
+
+    function renderHistory(){
+      const historyList=document.getElementById("historyList");
+      const historySplit=document.getElementById("historySplit");
+      const noHistory=document.getElementById("noHistory");
+      const chart=document.getElementById("chart");
+      if(!historyList || !historySplit || !noHistory || !chart) return;
+      historyList.innerHTML=""; const filtered=sessions.filter(s=>!historySplit.value||s.split===historySplit.value);
+      filtered.sort((a,b)=>a.date.localeCompare(b.date));
+      for(const s of filtered){
+        const card=document.createElement('div'); card.className="rounded-xl border p-3 bg-white";
+        card.innerHTML=`<div class="flex justify-between items-center"><div><b>${s.date}</b> — ${s.split}</div>
+          <div class="flex gap-2"><button class="px-2 py-1 rounded border edit">Edytuj</button><button class="px-2 py-1 rounded border del">Usuń</button></div></div>`;
+        const ul=document.createElement('ul'); ul.className="list-disc pl-6 mt-2 text-sm";
+        (s.exercises||[]).forEach(e=>{ const li=document.createElement('li'); const sum=(e.sets||[]).reduce((a,x)=>a+Number(x.reps||0)*Number(x.weight||0),0); li.textContent=`${e.name}: ${(e.sets||[]).length} ser., ${sum} kg`; ul.appendChild(li); });
+        card.appendChild(ul);
+        card.querySelector('.edit').addEventListener('click',()=>{ currentSession=JSON.parse(JSON.stringify(s)); editingId=s.id; dateInput.value=s.date; splitInput.value=s.split; renderExercises(); window.scrollTo({top:0,behavior:'smooth'}); });
+        card.querySelector('.del').addEventListener('click', async()=>{ if(!confirm("Usunąć tę sesję?")) return; await api(`/api/sessions/${s.id}`, {method:"DELETE"}); await loadSessions(); renderHistory(); drawChart([]); });
+        historyList.appendChild(card);
+      }
+      const map=new Map();
+      for(const s of filtered){ for(const e of (s.exercises||[])){ const key=(e.name||'').toLowerCase().trim(); const arr=map.get(key)||[]; const vol=(e.sets||[]).reduce((a,x)=>a+Number(x.reps||0)*Number(x.weight||0),0); arr.push({date:s.date, volume:vol, label:e.name}); map.set(key,arr);}}
+      const seriesList=[...map.values()].map(a=>a.sort((x,y)=>x.date.localeCompare(y.date))); drawChart(seriesList[0]||[]);
+    }
+
+    function drawChart(series){
+      const canvas=document.getElementById('chart'); const ctx=canvas.getContext('2d');
+      if(window.chartInstance) window.chartInstance.destroy();
+      window.chartInstance = new Chart(ctx, { type:'line', data:{ labels:series.map(p=>p.date), datasets:[{label:series[0]?.label||'Ćwiczenie', data:series.map(p=>p.volume), tension:.35, fill:true }] }, options:{ responsive:true, maintainAspectRatio:false } });
+    }
+
+    refreshBtn?.addEventListener("click", async()=>{ await loadSessions(); renderHistory(); });
+    exportBtn?.addEventListener("click", async()=>{
+      try{ const data=await api("/api/sessions/export"); const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+           const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="gym_export.json"; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+           alert("Wyeksportowano tylko Twoją historię ✓"); }catch(e){ alert("Błąd eksportu: "+(e.message||e)); }
+    });
+    importBtn?.addEventListener("click", ()=> importFile.click());
+    importFile?.addEventListener("change", async(e)=>{
+      if(!e.target.files || e.target.files.length===0) return;
+      const text=await e.target.files[0].text();
+      try{ const json=JSON.parse(text); await api("/api/sessions/import",{method:"POST", body:JSON.stringify(json)});
+           alert("Zaimportowano historię ✓"); await loadSessions(); renderHistory(); }catch(err){ alert("Błąd importu: "+(err.message||err)); }
+    });
+
+    async function afterLoginInit(){
+      currentSession = newBlankSession();
+      dateInput.value=currentSession.date; splitInput.value=currentSession.split; renderExercises();
+      await loadSessions(); renderHistory();
+    }
+
+    document.getElementById("openHistory")?.addEventListener("click", ()=> window.open("/history.html","_blank","noopener"));
+document.getElementById("openCharts")?.addEventListener("click", ()=> window.open("/charts.html","_blank","noopener"));
+// initial (cookie might exist)
+    refreshAuthUI(true);
+  </script>
+</body>
+</html>
